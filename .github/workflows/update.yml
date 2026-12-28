@@ -1,0 +1,56 @@
+# Rebuilds medicines.json from the latest NHS dm+d release.
+name: Update
+
+on:
+  schedule:
+    - cron: "37 6 * * 2" # Tuesdays: dm+d comes out on Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: update
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the latest release
+        env:
+          TRUD_API_KEY: ${{ secrets.TRUD_API_KEY }}
+        run: |
+          if [ -z "$TRUD_API_KEY" ]; then
+            echo "::error::Add the repository secret TRUD_API_KEY first."
+            exit 1
+          fi
+          # The addresses contain the key, so nothing here prints one.
+          cd "$RUNNER_TEMP"
+          curl -fsS --retry 3 -o release.json \
+            "https://isd.digital.nhs.uk/trud/api/v1/keys/${TRUD_API_KEY}/items/24/releases?latest"
+          url=$(jq -er '.releases[0].archiveFileUrl' release.json)
+          sha=$(jq -er '.releases[0].archiveFileSha256' release.json)
+          date=$(jq -er '.releases[0].releaseDate' release.json)
+          curl -fsS --retry 3 -o dmd.zip "$url"
+          echo "${sha,,}  dmd.zip" | sha256sum -c -
+          rm release.json
+          mkdir dmd
+          unzip -q dmd.zip 'f_lookup2*.xml' 'f_vmp2*.xml' 'f_amp2*.xml' -d dmd
+          echo "RELEASE=$date" >> "$GITHUB_ENV"
+
+      - name: Trim it
+        run: python3 build-medicines.py "$RUNNER_TEMP/dmd" "$RELEASE" medicines.json
+
+      - name: Publish
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add medicines.json
+          if git diff --cached --quiet; then
+            echo "Already up to date."
+          else
+            git commit -qm "NHS dm+d release $RELEASE"
+            git push
+          fi
