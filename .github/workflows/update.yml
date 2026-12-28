@@ -15,8 +15,15 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      # Not actions/checkout: this repository uses SHA-256 ids, which it takes
+      # for branch names.
+      - name: Get the repository
+        run: |
+          gh auth setup-git
+          git clone -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" .
 
       - name: Download the latest release
         env:
